@@ -44,7 +44,7 @@ AVB
 The footer is Algorithm NONE -- a hash, not a signature -- so it is
 reproducible. Salt and the fingerprint property are read OFF THE DONOR rather
 than hardcoded, because they belong to the ROM build, and the fingerprint is
-the identity this project pins (BLUEPRINT section 4: it must stay rev 28).
+the identity this project pins (it must stay rev 28).
 Run avbtool add_hash_footer afterwards; this script prints the exact command.
 """
 import struct, sys, hashlib, subprocess, os
@@ -129,7 +129,7 @@ def avb_params(path):
     """Read salt and the fingerprint prop off the donor, do not hardcode them."""
     here = os.path.dirname(os.path.abspath(__file__))
     for cand in (os.environ.get('AVBTOOL'),
-                 '/mnt/external_nvme/pbrp/external/avb/avbtool.py'):
+                 os.path.expanduser('~/fox_16.0/external/avb/avbtool.py')):
         if cand and os.path.exists(cand):
             avbtool = cand
             break

@@ -119,8 +119,7 @@
 # 2. FIRMWARE, recoverable from ~/itel-RS4-S666LN-28 -- cheap to carry (~55 MB
 #    total) and what makes the list read as complete to a user comparing it to
 #    the scatter. `lk` is the bootloader: back it up, but note it is NOT given
-#    flashimg -- writing LK from a recovery GUI is brick territory (BLUEPRINT
-#    section 12), and the recovery path for a bad LK is Penumbra + BROM, which
+#    flashimg -- writing LK from a recovery GUI is brick territory, and the recovery path for a bad LK is Penumbra + BROM, which
 #    a phone that will not boot cannot reach.
 #
 # vbmeta/vbmeta_system/vbmeta_vendor get flashimg as well as backup: they are
@@ -159,7 +158,7 @@
 #      Flashing here is a per-slot action; do it again after a slot switch.
 #   2. `lk` is the BOOTLOADER and `efuse`/`seccfg`/`sec1` are security state.
 #      A bad write to lk is not a bootloop, it is a BROM-only device -- the way
-#      back is Penumbra + DAMT6789.bin (BLUEPRINT section 12), which needs a PC.
+#      back is Penumbra + DAMT6789.bin, which needs a PC.
 #      They are listed because the operator asked for parity between the two
 #      menus, not because flashing them is routine.
 

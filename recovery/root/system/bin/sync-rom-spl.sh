@@ -66,7 +66,7 @@
 
 MODE="${1:-late}"
 LOG=/tmp/sync-rom-spl.log
-M=/tmp/.romspl
+M=/tmp/romspl   # no leading dot: init derives dev.mnt.blk.<path> property names from it
 CACHE=/mnt/vendor/persist/rs4-spl.conf
 CHANGED=0
 

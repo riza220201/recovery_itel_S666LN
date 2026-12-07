@@ -1,229 +1,113 @@
 # recovery_itel_S666LN
 
-PitchBlack Recovery Project (PBRP 3.7.1, Android 13) for the **itel RS4
-(S666LN)** — MediaTek MT6789 (Helio G99), A/B, Virtual A/B, FBE + metadata
-encryption.
+**OrangeFox Recovery** (`fox_16.0`, Android 16 base) for the **itel RS4 (S666LN)** — MediaTek MT6789
+(Helio G99), A/B, Virtual A/B, FBE + metadata encryption, running the **6.12 kernel** of the PixelOS 17
+(Android 17) ROM.
 
-Boots, decrypts `/data` **completely** — metadata *and* FBE, with **or without**
-a screen lock — and brings up MTP and adb together from boot. Verified on
-hardware:
+| branch | what |
+|---|---|
+| **`fox_16.0`** (default) | OrangeFox R12.0, Android 16 base, 6.12 kernel ROMs |
+| `lineage-20.0` | PitchBlack Recovery 3.7.1 (Android 13 base, 5.10 kernel ROMs). Not developed any more. |
 
-```
-/data on /dev/block/dm-12 f2fs · /data/media/0 lists Alarms Android Audiobooks DCIM
-    in PLAINTEXT, not ciphertext
-no screen lock   default-password path      -> decrypts at boot
-PIN / pattern /  gatekeeper + secdis path   -> wrong PIN rejected,
-  password                                     right PIN decrypts
-UDC=musb-hdrc  state=mtp,adb  f1->ffs.mtp  f2->ffs.adb
-mcDriverDaemon · keymint · keystore2 · gatekeeper · boot-hal all registered
-```
+This tree is authored for this device from its own measurements, ported from this repository's own
+PitchBlack tree. It is not a fork of another recovery tree for this phone.
 
-🔴 **The credential path was broken in every build up to and including
-3.7.1_13 (03/09/2026), and it failed as a silent HANG** on `Attempting to
-decrypt FBE for user 0...`. Gatekeeper was declared in the VINTF manifest and
-started by nothing, so TWRP's blocking `getService()` never returned. Anyone
-without a screen lock never saw it — which is why it survived every test this
-tree records. See `BLOBS-boot-hal.md` for the full account; the short version is
-that it cost two blobs, one property and one mount flag.
+## Status
 
-This tree is authored for this device from its own measurements. It is not a
-fork of an existing recovery tree; every fstab entry, offset and flag was derived
-from the hardware or from stock firmware and checked against the running device.
+Measured on hardware on 07/12/2026 — **R12.0 Beta** (`eng`), on PixelOS 17 Build 11 (kernel 6.12.119):
 
----
+- decrypts `/data` (metadata + FBE)
+- **fastbootd over USB**: `adb reboot fastboot`, and switching to fastboot from inside OrangeFox
+  (`is-userspace: yes`, `current-slot`, `super-partition-name` answer)
+- MTP and ADB at the same time; ADB sideload, with USB back to MTP + ADB afterwards
+- boots from both slots (slot B by `adb reboot recovery`, slot A by the bootloader's `fastboot reboot recovery`)
+- the installer zip (below) writes both slots, each keeping its own platform fragment
+
+Proven on the previous test builds (b14–b16, 01/12/2026) with the same code, not re-tested on R12.0 Beta:
+pattern decrypt, decrypt on the first boot after a security-patch change, slot switching (stock boot
+HAL), Format Data on A/B, the per-slot vendor_boot reflash menu.
+
+Known issues:
+
+- an `adb push` of a large file to the microSD **while OrangeFox exports it over MTP** can reset USB; copy
+  files to the card from Android or a PC first
+- `fastboot getvar battery-voltage` reads 0 when the phone reboots straight into fastbootd
+- the flashlight LED stays dark in recovery (the same driver lights it in Android)
+
+## How the recovery is laid out
+
+There is no recovery partition. The recovery is the `recovery` ramdisk fragment of **vendor_boot**
+(header v4); the other fragment (the *platform* fragment: first-stage kernel modules, touch firmware) and
+the DTB belong to the ROM and its kernel, and both fragments are loaded in recovery. So a recovery image
+must always be the ROM's own vendor_boot with **only** the recovery fragment replaced.
+
+- `tools/repack-img.py <ROM vendor_boot.img> <recovery.cpio.lz4> <out.img>` builds that image.
+- `tools/package-fox.sh <recovery.cpio.lz4> <out.zip>` builds the flashable zip. Its installer
+  (`tools/update-binary-fox`) does the swap on the phone, in **each slot's own** vendor_boot, and writes
+  nothing unless both slots pass a control (recovery fragment = ours, platform fragment unchanged).
+  Both slots, because AOSP-style ROMs install to the inactive slot and switch to it. Each its own, because
+  the two slots can hold different ROMs with different kernel modules.
+- A ROM install or OTA replaces vendor_boot (and OrangeFox with it): flash the zip again afterwards.
 
 ## Building
 
 ```sh
-# minimal manifest, PBRP 3.7.1 / android-13
-tools/build-pbrp.sh
-tools/package-pbrp.sh <recovery.cpio.lz4> <out.zip>
+# OrangeFox fox_16.0 (https://gitlab.com/OrangeFox/sync)
+repo init -u https://gitlab.com/OrangeFox/Manifest.git -b fox_16.0 --depth=1
+repo sync -c
+git clone -b fox_16.0 https://github.com/riza220201/recovery_itel_S666LN device/itel/S666LN
+
+# the target ROM's vendor_boot (e.g. from its payload.bin) as the reference
+export RS4_FOX_REFERENCE_VENDOR_BOOT=<vendor_boot.img> RS4_FOX_REFERENCE_SHA256=<its sha256>
+VARIANT=eng RS4_FOX_BUILD_TYPE=Beta device/itel/S666LN/tools/build-fox.sh
 ```
 
-`ALLOW_MISSING_DEPENDENCIES=true` is **mandatory** — the minimal manifest drops
-826 of 1061 projects and the survivors still reference them.
+`build-fox.sh` applies `patches-fox16/` (on OrangeFox `bootable/recovery` `2a59df0`; `apply.sh` refuses any
+other base), lunches `twrp_S666LN-bp2a-$VARIANT` and builds `vendorbootimage`. The output that matters is
+`out/target/product/S666LN/obj/PACKAGING/vendor_ramdisk_fragments_intermediates/recovery.cpio.lz4`; the
+build's own `vendor_boot.img` carries a 4-byte placeholder platform fragment and is not flashable.
 
-### 🔴 SEVEN patches are NOT in the build tree — re-apply after every `repo sync`
-
-```
-patches/0001-default-timezone-WIB.patch           bootable/recovery/data.cpp
-patches/0002-platform-version-13.patch            build/make/core/version_defaults.mk
-patches/0003-create-fscrypt-session-keyring.patch system/vold/KeyUtil.cpp
-patches/0004-pbrp-ui-cleanup-and-repack-control.patch  gui/, bootable/recovery/twrpRepacker.cpp
-patches/0005-blkroset-before-raw-write.patch      bootable/recovery/partition.cpp
-patches/0006-reboot-param-system.patch            gui/theme/common/portrait.xml
-patches/0007-partition-list-duplicates-and-names.patch
-                                                  bootable/recovery/partition.cpp,
-                                                  bootable/recovery/partitionmanager.cpp
-```
-
-**0006 is why "Reboot System" after an install lands in system.** The reboot
-happens on `tw_reboot_param`, not `tw_action_param`, and the shipped theme's
-`reboot_system_routine` set only the latter — so once anything in the session
-had set `tw_reboot_param` (selecting Reboot -> Recovery and backing out is
-enough), every later "System" reboot used the stale target.
-
-**0007 is why the Backup and Flash Image lists read like one phone.** Without
-it, five `/mnt/vendor/*` partitions appear TWICE — `Find_Partition_By_Path()`
-truncates a nested mount point to `/mnt` before looking it up, so the
-"add what the fstab lacked" pass never sees them — and `display=` never
-reaches either menu, because both render `Backup_Display_Name` and the v2
-merge path sets only `Display_Name`.
-
-**0005 is what makes "Automatically Reflash PBRP after flashing a ROM" work.**
-Without it that feature writes ONE slot and silently fails on the other. TWRP's
-`Raw_Read_Write` opens the destination successfully and then `write()` returns
-**EPERM**, because `blkdev_write_iter()` refuses a block device the kernel has
-marked read-only. After an A/B ROM install the OTA's TARGET slot is left in
-exactly that state, so the reflash wrote `vendor_boot_a` and failed on
-`vendor_boot_b` — leaving the ROM on B with the stock recovery on it. Measured
-on hardware 2026-09-03:
-
-```
-1782  write vendor_boot_a -> ok
-1785  Overriding slot to 'B'
-1839  write vendor_boot_b -> Error writing destination fd (Operation not permitted)
-```
-
-The fix is one `ioctl(BLKROSET, 0)` before the write — exactly what this device's
-own flashable zip has always done (`blockdev --setrw`, `tools/update-binary:109`),
-which is why the zip works even immediately after a ROM flash and the built-in
-did not.
-
-**0003 is what makes FBE work.** Losing it silently returns you to "encrypted
-with FBE" and ciphertext filenames. `installKey()` calls
-`installProvisioningKey()` unconditionally *after* the modern
-`FS_IOC_ADD_ENCRYPTION_KEY` ioctl has already succeeded, and that needs a session
-keyring named `fscrypt`. `add_key("keyring", …)` appears nowhere in
-`system/vold` or `bootable/recovery` — AOSP's vold creates it at startup, and
-recovery has no vold. Creating it on miss is the whole fix.
-
-0002 exists because `PLATFORM_VERSION` **cannot** be set from BoardConfig or the
-environment: `version_defaults.mk` is included at `envsetup.mk:68` while product
-config is line 312 and board config line 323, so its `ifndef` has already fired;
-and soong scrubs the variable from the environment. Both were tried and both
-silently produced `ro.build.version.release=12` with no build error. KeyMint binds
-every key blob to the OS version and both patch levels, so getting this wrong
-makes the TEE answer `KM_ERROR_KEY_REQUIRES_UPGRADE (-62)`.
-
----
-
-## Installing
-
-Prefer the **ZIP**. It swaps only the recovery fragment, on-device, against the
-`vendor_boot` actually installed, and writes **both slots**:
+Then gate and package:
 
 ```sh
-adb sideload PitchBlack-S666LN-3.7.1_13-<date>.zip
+tools/repack-img.py <ROM vendor_boot.img> recovery.cpio.lz4 fox.img
+tools/fox-gates.sh fox.img <ROM vendor_boot.img>    # G1-G7: platform/DTB/header == ROM's, nothing
+                                                    # shadowed, NEEDED + symbols resolve, VINTF, size
+tools/package-fox.sh recovery.cpio.lz4 OrangeFox-<version>-S666LN.zip
 ```
 
-The `.img` is repacked against a host-side donor and therefore pins the platform
-fragment to that donor's — so it can go stale, and it has: the donor in use for
-one release was three ROM builds out of date. It exists for the one case the zip
-cannot serve, a device whose PBRP has already been replaced by a ROM's own
-recovery and must be recovered over fastboot.
+**Only `eng` (or `userdebug`) builds.** OrangeFox's recovery policy makes `recovery`, `init`, `adbd`,
+`fastbootd`, `logd`, `ueventd` and `postinstall` permissive, and AOSP refuses that in a `user` build
+(`permissive domains not allowed in user builds`). OrangeFox's own Stable releases are `eng` builds too;
+Stable and Beta differ only in `FOX_BUILD_TYPE`.
 
-```sh
-fastboot flash vendor_boot --slot=all PitchBlack-S666LN-3.7.1_13-<date>.img
-```
+## Patches (`patches-fox16/`, on OrangeFox `bootable/recovery`)
 
-Build it with `tools/repack-img.py`, never by hand:
+| patch | what |
+|---|---|
+| 0001 | vendor_boot reflash per slot (each slot repacked against its own image) + repack control |
+| 0002 | partition list: no duplicates, real names |
+| 0003 | reflash menu writes both slots; the "after ROM" checkbox only the slot the ROM wrote |
+| 0005 | Format Data: alias symlinks skipped, a pre-format hook frees `/data` |
 
-```sh
-# DONOR = vendor_boot.img from the LATEST ROM build's own *-signed-images.zip.
-# Not a previous PBRP .img, and not a dump off the device.
-unzip -j crDroidAndroid-13.0-<date>-S666LN-*-signed-images.zip vendor_boot.img
-tools/repack-img.py vendor_boot.img <recovery-fragment.lz4> out.img
-# then run the avbtool command it prints (footer is Algorithm NONE, so the
-# salt and fingerprint are read off the donor rather than hardcoded)
-```
+(0004, a bounded USB wait after sideload, was dropped: upstream `188892b` does the same.)
 
-It **self-tests before writing anything**: it repacks the donor with the donor's
-own recovery fragment and refuses to continue unless that reproduces the donor
-byte for byte, AVB footer included. It also rejects a donor whose platform
-fragment is implausibly small, which is the "PBRP's own platform fragment is
-four bytes" mistake in another costume — flash that and you get a touch UI with
-no touch input.
+## Device-specific notes
 
-⚠ `vendor_boot` is where recovery lives on this device (recovery-as-boot, GKI).
-There is no `recovery` partition.
-
----
-
-## What is in here
-
-```
-BoardConfig.mk          derived from this project's own measurements
-omni_S666LN.mk          product definition
-recovery/root/system/etc/recovery.fstab
-                        29 entries, all 21 device paths verified to resolve on
-                        the running device (8 via slotselect)
-recovery/root/*.rc      init + the USB gadget work (see below)
-sepolicy/               vendor + private policy
-patches/                the three tree patches above
-prebuilt/               Image.gz, dtb.img, dtbo.img
-recovery/root/…         stock blobs — see BLOBS-boot-hal.md for why each is here
-tools/                  build, package, repack-img, and the installer's
-                        update-binary
-```
-
-Two fstab facts that came from checking the device rather than copying the ROM's
-fstab:
-
-* `logo` **is** slot-selected here (`logo_a`/`logo_b`). The ROM fstab lists it
-  without `slotselect`, which works there but resolves to a nonexistent
-  `/dev/block/by-name/logo` in recovery.
-* `init_boot` and `md1img` were missing from the first draft. `md1img` is the
-  **modem** image — a "full backup" that saves nvdata but not md1img restores a
-  phone whose radio has no firmware.
-
-Decryption flags derive from the ROM fstab's own userdata line
-(`fileencryption=aes-256-xts:aes-256-cts:v2+inlinecrypt_optimized`,
-`keydirectory=/metadata/vold/metadata_encryption`), which is why
-`TW_USE_FSCRYPT_POLICY := 2`, `TW_INCLUDE_FBE_METADATA_DECRYPT := true`, and why
-`/metadata` must mount before `/data`.
-
----
-
-## Gotchas that cost the most time
-
-* **`class_start` does not exist in recovery's init.** A service with only
-  `class main` is parsed, defined, and **never started**. Start it from an
-  explicit trigger (`on post-fs`, after the persist mount).
-* **`/system/etc/init/hw/init.rc` owns the USB gadget** and has triggers for
-  `adb | fastboot | sideload | none` only — "mtp" appears nowhere in it. Do not
-  hand-roll a competing gadget; fill in the missing case in its style. It takes
-  two stages: relink `f1=ffs.mtp f2=ffs.adb` and restart adbd, then bind the UDC
-  once *both* `sys.usb.ffs.ready` and `sys.usb.ffs.mtp.ready` are set. Doing both
-  in one block cannot work — `start adbd` is asynchronous.
-* **`stop adbd` kills the service cgroup**, including anything spawned from an
-  adb shell; `setsid` does not save it. Loggers for USB tests must not live under
-  adbd.
-* **A HAL declared in the VINTF manifest and started by nobody is worse than an
-  absent one.** TWRP uses the *blocking* `getService()`, so a declaration with no
-  registrant turns a missing feature into an unbounded wait with no error text —
-  hwservicemanager just retries `ctl.interface_start` once a second forever. This
-  has now cost two hangs from the same cause: `IBootControl` (splash screen) and
-  `IGatekeeper` (credential decrypt, shipped publicly). Grep the manifest against
-  the `service` blocks in `recovery/root/*.rc` before shipping.
-* **Test the configuration the feature is FOR, not the one you happen to run.**
-  The developer's phone has no screen lock, so every decrypt measurement ever
-  recorded here took `Decrypt_Device("!")` and the entire gatekeeper path — the
-  one every ordinary user takes — was never once executed. `/data/system_de/0/
-  spblob/` not existing is the one-command check for "this device has never had
-  a credential", and therefore for "these results say nothing about users".
-* **keystore2 dereferences `getDeviceHalManifest()` without a null check**, so a
-  device VINTF manifest that is missing *or unparseable* SIGSEGVs it in a Binder
-  thread. The manifest must also be meta-version **4.0** — PBRP's libvintf is
-  `kMetaVersion{4,0}` and rejects a 5.0 vendor manifest wholesale, so the ROM's
-  manifest can never be reused here.
-
----
+- **fastbootd** needs two things from `init.recovery.usb.rc`: the health HAL started together with
+  fastboot (fastbootd looks it up *before* it opens its USB endpoints and waits for it forever), and the
+  `mtp,adb` composition's `f2` link removed on `none` (OrangeFox's own `none` action removes only `f1`;
+  a stale `ffs.adb` fails every later bind with `-ENODEV`).
+- **Boot HAL**: the stock MediaTek implementation inverts its UFS-BSG success check on this kernel; the
+  shipped copy carries a one-instruction fix (`cbz` → `cbnz`). See `BLOBS-boot-hal.txt`.
+- **Kernel modules** come from the ROM: reboot-mode drivers from the platform fragment's
+  `modules.load.recovery`, battery/charger/thermal drivers from the installed slot's `vendor_dlkm`
+  (`OF_LOAD_ROM_MODULES`), so they always match the kernel that is booted.
 
 ## Provenance
 
-Stock-derived blobs come from this device's own **revision 28** firmware dump
-(`251212V1661`), never from a third-party recovery. `BLOBS-boot-hal.md` documents
-each one and what proved it necessary.
+Stock-derived blobs come from this device's own **revision 28** firmware dump (`251212V1661`), never from
+a third-party recovery; `BLOBS-boot-hal.txt` documents each one and what proved it necessary.
+`PREBUILTS-erofs.txt` lists the erofs tools (built from AOSP source) and their sha256s.
 
 Licensed under the Apache License, Version 2.0 — see `LICENSE`.

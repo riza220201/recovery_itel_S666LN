@@ -1,0 +1,28 @@
+# fox_16.0 bootable/recovery @ d141be3 + 0001-0004 -- itel RS4: Format Data on A/B devices: Unmap_Super_Devices skips TWRP's own alias symlinks (no dm device -> DeleteDevice ENXIO aborted every format) and /system/bin/pre-format-data.sh runs before Wipe_Encryption (the TEE stack held /data after a credential decrypt).
+--- a/partitionmanager.cpp
++++ b/partitionmanager.cpp
+@@ -1997,6 +1997,9 @@
+ 			if (!Check_Pending_Merges())
+ 				return false;
+ 		}
++		// [itel RS4] release what still holds /data -- after a credential decrypt the Trustonic
++		// stack keeps files open there and the unmount in Wipe_Encryption() failed.
++		TWFunc::RunFoxScript("/system/bin/pre-format-data.sh", "");
+ 		ret = dat->Wipe_Encryption();
+ 	} else {
+ 		gui_msg(Msg(msg::kError, "unable_to_locate=Unable to locate {1}.")("/data"));
+@@ -4890,6 +4893,14 @@
+ 			if (de->d_type == DT_LNK) {
+ 				std::string partition = de->d_name;
+ 				if (strcmp(partition.c_str(),"userdata") != 0){
++					// [itel RS4] Mapper_to_BootDevice leaves TWRP's own unsuffixed aliases here
++					// (mapper/vendor -> mapper/vendor_b): symlinks with NO dm device behind them.
++					// DestroyLogicalPartition() -> DeleteDevice() fails ENXIO on those, so Format
++					// Data stopped at "Unable to unmap dynamic partitions" on every A/B boot.
++					if (android::dm::DeviceMapper::Instance().GetState(partition) == android::dm::DmDeviceState::INVALID) {
++						LOGINFO("not a dm device (alias), skipping: %s\n", partition.c_str());
++						continue;
++					}
+ 					LOGINFO("removing dynamic partition: %s\n", partition.c_str());
+ 					destroyed = DestroyLogicalPartition(partition);
+ 					if (!destroyed) {

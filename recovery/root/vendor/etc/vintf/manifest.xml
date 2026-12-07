@@ -45,6 +45,13 @@
     the ROM's manifest, plus keystore2 (a VINTF-stability service, so it is
     checked too: keystore2 panics with "Failed to register service ... because
     of UNKNOWN_ERROR" without this entry).
+
+    OrangeFox fox_16.0 (A16 base): keystore2 is now declared by fox's own FRAMEWORK
+    manifest (system/etc/vintf/manifest/android.system.keystore2-service.xml) and
+    health by fox's DEVICE fragment (vendor/etc/vintf/manifest/android.hardware.health@2.1.xml,
+    merged into this manifest). Both removed here: the same HAL instance declared twice in
+    one manifest can make libvintf reject it, and a rejected device manifest is exactly
+    what crashed keystore2 above.
 -->
 <manifest version="4.0" type="device">
     <hal format="aidl">
@@ -73,13 +80,13 @@
         </interface>
         <fqname>@1.0::IGatekeeper/default</fqname>
     </hal>
-    <hal format="aidl">
-        <name>android.system.keystore2</name>
-        <fqname>IKeystoreService/default</fqname>
-    </hal>
+    <!-- fox build 11: bootctl "Failed to get bootctl module": A16 libhidl refuses an undeclared
+         HIDL HAL, so hwservicemanager never lazy-started boot-hal-1-2 (fox's
+         android.hardware.boot@1.2-service.rc, impl = stock mtkimpl + libshim_base). Without boot
+         control an A/B install cannot set the new slot active. 1.2 covers 1.0/1.1. -->
     <hal format="hidl">
-        <name>android.hardware.health</name>
-        <transport arch="32+64">passthrough</transport>
-        <fqname>@2.0::IHealth/default</fqname>
+        <name>android.hardware.boot</name>
+        <transport>hwbinder</transport>
+        <fqname>@1.2::IBootControl/default</fqname>
     </hal>
 </manifest>

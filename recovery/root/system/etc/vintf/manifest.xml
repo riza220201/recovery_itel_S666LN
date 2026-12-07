@@ -1,0 +1,28 @@
+<!--
+    FRAMEWORK VINTF manifest for the itel RS4 OrangeFox recovery (fox_16.0).
+
+    fox_16.0's recovery ships only a framework FRAGMENT (manifest/android.system.keystore2-service.xml)
+    and no main framework manifest. Measured on the phone (fox build 10, logcat):
+      servicemanager: getFrameworkHalManifest: status from fetching VINTF information: -2
+      hwservicemanager: HIDL is not supported on this device -> hwservicemanager.disabled=true
+      HidlServiceManagement: Service android.hardware.gatekeeper@1.0::IGatekeeper/default must be
+        in VINTF manifest in order to register/get.            (gatekeeper exits 0, restarting)
+      keystore2: Failed to register service android.system.keystore2.IKeystoreService/default
+        because of UNKNOWN_ERROR -> panicked, SIGABRT            (keystore2 restarting)
+    hwservicemanager (system/hwservicemanager/service.cpp) disables itself when
+    android.hidl.manager::IServiceManager/default has no transport in the manifests, and without
+    this main file libvintf drops the framework fragments too. These two HIDL entries are what
+    AOSP's system/libhidl/vintfdata framework manifest declares for them.
+-->
+<manifest version="4.0" type="framework">
+    <hal format="hidl">
+        <name>android.hidl.manager</name>
+        <transport>hwbinder</transport>
+        <fqname>@1.2::IServiceManager/default</fqname>
+    </hal>
+    <hal format="hidl">
+        <name>android.hidl.token</name>
+        <transport>hwbinder</transport>
+        <fqname>@1.0::ITokenManager/default</fqname>
+    </hal>
+</manifest>

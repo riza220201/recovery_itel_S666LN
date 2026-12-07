@@ -1,0 +1,104 @@
+#!/sbin/sh
+#
+# OrangeFox Recovery installer for the itel RS4 (S666LN, MT6789).
+#
+# WHAT THIS DOES
+# Swaps ONLY the recovery ramdisk fragment inside vendor_boot, ON THE DEVICE, in
+# EACH SLOT'S OWN vendor_boot. The platform fragment (first-stage kernel modules,
+# touch firmware), the DTB and the header of every slot stay exactly as they are.
+#
+# WHY PER SLOT
+# The two slots can hold different ROMs, and each slot's platform fragment belongs
+# to its own kernel. Copying the active slot's whole vendor_boot onto the other slot
+# (what the PitchBlack installer did) replaces that ROM's first-stage modules: a
+# boot loop on the other slot. So every slot is read, repacked and checked on its
+# own, and NOTHING is written unless every slot passed its check.
+#
+# WHY BOTH SLOTS
+# AOSP-style ROMs install to the INACTIVE slot and switch to it; a recovery present
+# in one slot only would vanish after the next ROM install.
+#
+OUTFD=$2
+ZIP=$3
+NAME="OrangeFox"
+ui_print() { echo -e "ui_print $1\nui_print" >> /proc/self/fd/$OUTFD; }
+abort()    { ui_print " "; ui_print "  !! $1"; ui_print "  Nothing was written."; ui_print " "; cleanup; exit 1; }
+cleanup()  { cd /; rm -rf "$WORK" 2>/dev/null; }
+WORK=/tmp/rs4-fox-install
+BYNAME=/dev/block/by-name
+FRAG=vendor_ramdisk_recovery.cpio
+
+ui_print " "
+ui_print "=================================================="
+ui_print "  $NAME Recovery  -  itel RS4 (S666LN)"
+ui_print "=================================================="
+ui_print " "
+
+# ---- tools and partitions
+MB=/system/bin/magiskboot
+[ -x "$MB" ] || MB=/sbin/magiskboot
+[ -x "$MB" ] || MB=$(which magiskboot 2>/dev/null)
+[ -n "$MB" ] && [ -x "$MB" ] || abort "magiskboot not found; cannot repack vendor_boot"
+for s in a b; do [ -e "$BYNAME/vendor_boot_$s" ] || abort "no $BYNAME/vendor_boot_$s on this device"; done
+rm -rf "$WORK"; mkdir -p "$WORK" || abort "cannot create $WORK"
+cd "$WORK" || abort "cannot enter $WORK"
+
+# ---- our new recovery fragment (lz4 legacy, exactly as built: `unpack -n` keeps the image's fragments
+#      compressed, so the swap and the control both compare compressed bytes)
+unzip -o "$ZIP" "$FRAG" -d "$WORK" >/dev/null 2>&1
+[ -s "$WORK/$FRAG" ] || abort "$FRAG missing from the zip"
+mv -f "$WORK/$FRAG" "$WORK/new_recovery.cpio"
+N_REC=$(sha256sum "$WORK/new_recovery.cpio" | cut -d' ' -f1)
+ui_print "  new recovery ramdisk : $(stat -c%s "$WORK/new_recovery.cpio") bytes"
+ui_print "  active slot          : $(getprop ro.boot.slot_suffix 2>/dev/null)"
+ui_print " "
+
+# ---- per slot: read, unpack, swap, repack, verify (no writes yet)
+for s in a b; do
+  D="$WORK/slot_$s"; mkdir -p "$D" && cd "$D" || abort "cannot use $D"
+  dd bs=1048576 if=$BYNAME/vendor_boot_$s of=vendor_boot.img 2>/dev/null || abort "cannot read vendor_boot_$s"
+  "$MB" unpack -n vendor_boot.img >/dev/null 2>&1
+  # v4 header: vendor_ramdisk_<name>.cpio (platform = vendor_ramdisk_.cpio); magiskboot 28+: vendor_ramdisk/<name>.cpio
+  F=$FRAG;                 [ -s "$F" ] || F=vendor_ramdisk/recovery.cpio
+  P=vendor_ramdisk_.cpio;  [ -s "$P" ] || P=vendor_ramdisk/.cpio
+  [ -s "$F" ] || abort "vendor_boot_$s has no recovery ramdisk fragment to replace"
+  [ -s "$P" ] || abort "vendor_boot_$s has no platform fragment (refusing to touch it)"
+  O_PLAT=$(sha256sum "$P" | cut -d' ' -f1)
+  cp -f "$WORK/new_recovery.cpio" "$F" || abort "cannot stage the new ramdisk for slot $s"
+  "$MB" repack vendor_boot.img new_vendor_boot.img >/dev/null 2>&1
+  [ -s new_vendor_boot.img ] || abort "magiskboot repack failed for slot $s"
+  SZ=$(stat -c%s new_vendor_boot.img)
+  [ "$SZ" -le 67108864 ] || abort "slot $s: repacked image is $SZ bytes, larger than the 64 MiB partition"
+  # CONTROL: re-unpack what would be written; recovery must be ours, platform unchanged
+  rm -rf verify && mkdir verify && cp new_vendor_boot.img verify/ && cd verify
+  "$MB" unpack -n new_vendor_boot.img >/dev/null 2>&1
+  V_REC=$(sha256sum "$FRAG" 2>/dev/null | cut -d' ' -f1); [ -n "$V_REC" ] || V_REC=$(sha256sum vendor_ramdisk/recovery.cpio 2>/dev/null | cut -d' ' -f1)
+  V_PLAT=$(sha256sum vendor_ramdisk_.cpio 2>/dev/null | cut -d' ' -f1); [ -n "$V_PLAT" ] || V_PLAT=$(sha256sum vendor_ramdisk/.cpio 2>/dev/null | cut -d' ' -f1)
+  cd "$D"
+  [ "$V_REC" = "$N_REC" ] || abort "slot $s control FAILED: recovery fragment did not survive the repack"
+  [ "$V_PLAT" = "$O_PLAT" ] || abort "slot $s control FAILED: its platform fragment would change"
+  ui_print "  slot $s: platform $(stat -c%s "$P") B kept, image $SZ B, control OK"
+  cd "$WORK"
+done
+ui_print " "
+
+# ---- every slot passed: write each slot's OWN repacked image
+for s in a b; do
+  ui_print "  writing vendor_boot_$s ..."
+  blockdev --setrw $BYNAME/vendor_boot_$s 2>/dev/null
+  dd if="$WORK/slot_$s/new_vendor_boot.img" of=$BYNAME/vendor_boot_$s bs=1M conv=fsync 2>/dev/null || \
+    { ui_print "  !! write to vendor_boot_$s FAILED"; cleanup; exit 1; }
+done
+sync
+"$MB" cleanup >/dev/null 2>&1
+cleanup
+
+ui_print " "
+ui_print "  BOTH SLOTS WRITTEN (each with its own platform)."
+ui_print " "
+ui_print "  Reboot to recovery to start $NAME."
+ui_print " "
+ui_print "  Note: a ROM install/OTA replaces vendor_boot and"
+ui_print "  removes $NAME. Reflash this zip afterwards."
+ui_print " "
+exit 0

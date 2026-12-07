@@ -1,0 +1,13 @@
+# erofs-utils prebuilts (recovery variants) — see BoardConfig.mk
+
+Source: recovery/root/system/bin of this project's own clean crDroid build (2026-08-18, from AOSP source),
+AOSP external/erofs-utils. Checked against this ramdisk 2026-10-27: NEEDED libc/libm/libdl/libc++, LIBC + LIBC_N, 0 undefined symbols missing.
+
+```
+31e77a941afa14a75e0a322f0bf39033ca7ccd23592d16eaeb9eef230dc8d59f  mkfs.erofs
+06228136a1fabf77ecd7c349046cb4b9a0711d7157f96f8c5c3ed3b3a24b14c4  dump.erofs
+e820db79cc77e91c82e270002fd451cdae6278e6407cc231aa78a891f559eec6  fsck.erofs
+mkfs.erofs 509888 B
+dump.erofs 41040 B
+fsck.erofs 115352 B
+```

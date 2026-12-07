@@ -14,8 +14,8 @@
 #
 # Without this the binary lands as plain vendor_file, init finds no domain
 # transition and refuses to exec it under enforcing -- trading a build failure
-# for a silently missing HAL. BLUEPRINT §9: "a vendor init service needs an
-# exec type".
+# for a silently missing HAL: a vendor init service needs an
+# exec type.
 #
 # hal_wifi_default_exec is the right type, not a new one: it puts the service in
 # hal_wifi_default, which carries the hal_wifi attribute, and MediaTek's own
@@ -101,7 +101,7 @@
 # On this hardware sdc62 is tee_b and tranfs is sdc64; a tree that hardcodes the
 # number ends up granting init read/relabel on the TEE partition instead, and
 # fsck's tranfs grant can never match. Numbers also move between firmware
-# revisions. Live map is in notes/device-state-2026-08-03.md.
+# revisions.
 /dev/block/by-name/tranfs                                                       u:object_r:tranfs_block_device:s0
 
 # A/B device: the logo partition is SLOTTED, so a label written for the

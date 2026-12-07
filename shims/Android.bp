@@ -1,0 +1,23 @@
+//
+// Copyright (C) 2026 The LineageOS Project
+// SPDX-License-Identifier: Apache-2.0
+//
+// itel RS4 OrangeFox (fox_16.0): the Android 12 libbase signatures a stock blob of the
+// recovery's ramdisk still imports, forwarded to the A16 versions. Same source as the PixelOS
+// 17 device tree's shims/base.cpp (libshim_base there). Installed to system/lib64 and relinked
+// into the recovery ramdisk (BoardConfig.mk).
+//
+// Consumer: system/lib64/hw/android.hardware.boot@1.0-impl-1.2-mtkimpl.so (stock, sha256
+// ce1d8bc5...), which imports android::base::Trim(const std::string&); patched with
+// `patchelf --add-needed libshim_base.so` (tools/fox-gates.sh G7 proves the import resolves).
+
+cc_library_shared {
+    name: "libshim_base",
+    srcs: ["base.cpp"],
+    shared_libs: ["libbase"],
+    compile_multilib: "first",
+    cflags: [
+        "-Wall",
+        "-Werror",
+    ],
+}

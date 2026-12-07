@@ -1,0 +1,115 @@
+# fox_16.0 bootable/recovery @ d141be3 -- itel RS4: vendor_boot reflash repacks EACH slot against its own image (never copies one slot's platform fragment/DTB onto the other), refuses to flash a repack whose platform fragment shrank (PBRP 0004), and refuses at build time the whole-partition dd reflash (needs OF_RECOVERY_AB_FULL_REFLASH_RAMDISK).
+--- a/twrpRepacker.cpp
++++ b/twrpRepacker.cpp
+@@ -125,6 +125,62 @@
+ 	return !slot.empty();
+ }
+ 
++// [itel RS4] Post-repack control, ported from this device's PBRP (patch 0004).
++//
++// vendor_boot v4 carries TWO ramdisk fragments and only the recovery one is ours. The
++// PLATFORM fragment holds the first-stage kernel modules and the touch firmware of the
++// ROM installed in THAT slot; an image that loses or shrinks it boots without them.
++// A partition write is not the place to discover that a repack went wrong.
++//
++// A PRESENCE-AND-SIZE check, not a hash: magiskboot may recompress a fragment on a
++// correct repack (Flash_Current_Twrp hands it a gzip'd ramdisk while the image's own
++// fragments are lz4). Compression never turns megabytes into a few bytes.
++static bool RS4_Verify_Repacked_Vendor_Boot(const std::string& repack_dir, const std::string& ramdisk_cpio) {
++	const std::string verify_dir = repack_dir + "verify/";
++	const unsigned long kMinFragment = 1000000UL;
++
++	TWFunc::Exec_Cmd("rm -rf " + verify_dir, false);
++	if (TWFunc::Exec_Cmd("mkdir -p " + verify_dir, false) != 0) {
++		LOGERR("repack control: cannot create %s\n", verify_dir.c_str());
++		return false;
++	}
++	if (TWFunc::Exec_Cmd("cp -f " + repack_dir + "new-boot.img " + verify_dir, false) != 0) {
++		LOGERR("repack control: cannot stage new-boot.img for verification\n");
++		return false;
++	}
++	if (TWFunc::Exec_Cmd("cd " + verify_dir + " && " + TWFunc::Get_MagiskBoot() + " unpack -n new-boot.img", false) != 0) {
++		LOGERR("repack control: the repacked image does not unpack -- refusing to flash it\n");
++		TWFunc::Exec_Cmd("rm -rf " + verify_dir, false);
++		return false;
++	}
++	// magiskboot 28+ writes vendor_ramdisk/<name>.cpio; older ones vendor_ramdisk_<name>.cpio
++	// (the platform fragment has the empty name).
++	unsigned long rec = TWFunc::Get_File_Size(verify_dir + "vendor_ramdisk_recovery.cpio");
++	if (rec == 0)
++		rec = TWFunc::Get_File_Size(verify_dir + "vendor_ramdisk/recovery.cpio");
++	unsigned long plat = TWFunc::Get_File_Size(verify_dir + "vendor_ramdisk_.cpio");
++	if (plat == 0)
++		plat = TWFunc::Get_File_Size(verify_dir + "vendor_ramdisk/.cpio");
++	unsigned long orig_plat = TWFunc::Get_File_Size(repack_dir + "vendor_ramdisk_.cpio");
++	if (orig_plat == 0)
++		orig_plat = TWFunc::Get_File_Size(repack_dir + "vendor_ramdisk/.cpio");
++	TWFunc::Exec_Cmd("rm -rf " + verify_dir, false);
++
++	LOGINFO("repack control: recovery fragment %lu B, platform fragment %lu B (was %lu B)\n", rec, plat, orig_plat);
++	if (rec < kMinFragment) {
++		LOGERR("repack control FAILED: recovery fragment is %lu B -- refusing to flash\n", rec);
++		return false;
++	}
++	// Only assert the platform fragment when the image being repacked HAD one.
++	if (orig_plat >= kMinFragment && plat < kMinFragment) {
++		LOGERR("repack control FAILED: platform fragment went from %lu B to %lu B -- refusing to flash\n", orig_plat, plat);
++		return false;
++	}
++	LOGINFO("repack control OK (recovery replaced, platform fragment intact)\n");
++	(void)ramdisk_cpio;
++	return true;
++}
++
+ bool twrpRepacker::Repack_Image_And_Flash(const std::string& Target_Image, const struct Repack_Options_struct& Repack_Options) {
+ 	if (!TWFunc::Path_Exists(TWFunc::Get_MagiskBoot())) {
+ 		LOGERR("Image repacking tool not present in this TWRP build!");
+@@ -247,6 +303,10 @@
+ 	}
+ 
+ 	DataManager::SetProgress(.75);
++	if (is_vendor_boot_v4 && !RS4_Verify_Repacked_Vendor_Boot(path, ramdisk_cpio)) {
++		gui_msg(Msg(msg::kError, "repack_error=Error repacking image."));
++		return false;
++	}
+ 	std::string file = "new-boot.img";
+ 	DataManager::SetValue("tw_flash_partition", dest_partition + ";");
+ 	if (!PartitionManager.Flash_Image(path, file)) {
+@@ -263,7 +323,12 @@
+ 			PartitionManager.Override_Active_Slot("A");
+ 		DataManager::SetProgress(.25);
+ 		PartitionManager.Update_System_Details();
+-#if defined(OF_AB_DEVICE_WITH_RECOVERY_PARTITION) || defined(FOX_VENDOR_BOOT_RECOVERY) || defined(BOARD_MOVE_RECOVERY_RESOURCES_TO_VENDOR_BOOT)
++// [itel RS4] vendor_boot is NOT "only ramdisk": its platform fragment (first-stage modules,
++		// touch firmware) and DTB belong to the ROM installed in THAT slot. Flashing slot A's
++		// repacked image onto slot B gives B's kernel A's modules -- after a ROM install into
++		// the other slot that is a new kernel with the old ROM's modules. So for vendor_boot,
++		// repack EACH slot against its own image (the #else path), as PBRP always did.
++#if defined(OF_AB_DEVICE_WITH_RECOVERY_PARTITION) && !defined(FOX_VENDOR_BOOT_RECOVERY) && !defined(BOARD_MOVE_RECOVERY_RESOURCES_TO_VENDOR_BOOT)
+ 		// skip repacking second recovery partition, just flash prepared image since we assume recovery contains only ramdisk
+ 		DataManager::SetValue("tw_flash_partition", dest_partition + ";");
+ 		if (!PartitionManager.Flash_Image(path, file)) {
+@@ -300,6 +365,10 @@
+ 			return false;
+ 		}
+ 		DataManager::SetProgress(.75);
++		if (is_vendor_boot_v4 && !RS4_Verify_Repacked_Vendor_Boot(path, ramdisk_cpio)) {
++			gui_msg(Msg(msg::kError, "repack_error=Error repacking image."));
++			return false;
++		}
+ 		std::string file = "new-boot.img";
+ 		DataManager::SetValue("tw_flash_partition", dest_partition + ";");
+ 		if (!PartitionManager.Flash_Image(path, file)) {
+@@ -322,6 +391,12 @@
+ }
+ 
+ bool twrpRepacker::Flash_Current_Twrp() {
++#if (defined(FOX_VENDOR_BOOT_RECOVERY) || defined(BOARD_MOVE_RECOVERY_RESOURCES_TO_VENDOR_BOOT)) && !defined(OF_RECOVERY_AB_FULL_REFLASH_RAMDISK)
++// [itel RS4] The branch below dd's the WHOLE active vendor_boot over the inactive one:
++// platform fragment + DTB included. After a ROM install into the other slot (with
++// auto-reflash on) that overwrites the new ROM's vendor_boot with the old one's.
++#error "vendor_boot recovery: set OF_RECOVERY_AB_FULL_REFLASH_RAMDISK := 1 (ramdisk-only reflash)"
++#endif
+ #ifndef OF_RECOVERY_AB_FULL_REFLASH_RAMDISK
+ 	// A/B with dedicated recovery partition
+ 	std::string slot = android::base::GetProperty("ro.boot.slot_suffix", "");
