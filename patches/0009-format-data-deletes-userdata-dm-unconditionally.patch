@@ -1,0 +1,19 @@
+diff --git a/partition.cpp b/partition.cpp
+--- a/partition.cpp
++++ b/partition.cpp
+@@ -2209,7 +2209,14 @@
+ 	if (!UnMount(true))
+ 		return false;
+ 	umount("/sdcard"); // Hack
+-	if (Is_Decrypted && !Decrypted_Block_Device.empty()) {
++	// 🔴 Delete the userdata dm device whenever one EXISTS, not only when the user was decrypted.
++	// Metadata decryption can succeed (Decrypted_Block_Device = dm-N, mapped over the raw partition)
++	// while the FBE user unlock fails -- measured on the itel RS4 with a ROM whose synthetic
++	// password it cannot unlock: "Failed to decrypt user 0", Is_Decrypted false, Decrypted_Block_Device /dev/block/dm-6.
++	// The old `Is_Decrypted &&` skipped the delete, dm-6 kept sdc65 open, and Format Data died in
++	// make_f2fs: "Error: In use by the system!" -> "Unable to format to remove encryption." -- the one
++	// state in which formatting is the way out. PBRP ships no dmctl, so nothing else could free it.
++	if (!Decrypted_Block_Device.empty()) {
+ 		if (delete_crypto_blk_dev((char*)("userdata")) != 0) {
+ 			LOGERR("Error deleting crypto block device, continuing anyway.\n");
+ 		}

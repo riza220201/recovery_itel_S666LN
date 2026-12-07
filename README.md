@@ -43,7 +43,7 @@ tools/package-pbrp.sh <recovery.cpio.lz4> <out.zip>
 `ALLOW_MISSING_DEPENDENCIES=true` is **mandatory** — the minimal manifest drops
 826 of 1061 projects and the survivors still reference them.
 
-### 🔴 EIGHT patches are NOT in the build tree — re-apply after every `repo sync`
+### 🔴 NINE patches are NOT in the build tree — re-apply after every `repo sync`
 
 ```
 patches/0001-default-timezone-WIB.patch           bootable/recovery/data.cpp
@@ -57,7 +57,19 @@ patches/0007-partition-list-duplicates-and-names.patch
                                                   bootable/recovery/partitionmanager.cpp
 patches/0008-pbrp-raw-image-rom-detection.patch   bootable/recovery/twrpinstall/twinstall.cpp,
                                                   gui/theme/common/languages/en.xml
+patches/0009-format-data-deletes-userdata-dm-unconditionally.patch
+                                                  bootable/recovery/partition.cpp
 ```
+
+**0009 lets Format Data format a HALF-decrypted /data.** When metadata decryption
+succeeds but the FBE user unlock fails (a ROM whose synthetic password this recovery cannot unlock, 2026-10-27),
+the `userdata` dm device stays mapped over the raw partition while `Is_Decrypted` is
+false; `Wipe_Encryption()` only deleted it when `Is_Decrypted`, so `make_f2fs` hit
+"Error: In use by the system!" in the one state where formatting is the way out.
+It now deletes the mapping whenever `Decrypted_Block_Device` is set.
+
+Since 20261027 the ramdisk also carries **`dmctl`** (built here) and **`mkfs.erofs`,
+`dump.erofs`, `fsck.erofs`** (prebuilts, see `PREBUILTS-erofs.txt` and BoardConfig.mk).
 
 **0008 makes PBRP stop calling a port ROM a "Patch or Fix Package".** Every bucket
 in `Prepare_Update_Binary()` tests for the 2016-era block-OTA payload
@@ -188,7 +200,7 @@ recovery/root/system/etc/recovery.fstab
                         the running device (8 via slotselect)
 recovery/root/*.rc      init + the USB gadget work (see below)
 sepolicy/               vendor + private policy
-patches/                the three tree patches above
+patches/                the nine tree patches above
 prebuilt/               Image.gz, dtb.img, dtbo.img
 recovery/root/…         stock blobs — see BLOBS-boot-hal.md for why each is here
 tools/                  build, package, repack-img, and the installer's

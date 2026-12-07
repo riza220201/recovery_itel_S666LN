@@ -359,6 +359,28 @@ TW_ENABLE_ALL_PARTITION_TOOLS := true
 # there either way. lptools does NOT need it; lpdump does.
 TW_RECOVERY_ADDITIONAL_RELINK_LIBRARY_FILES += \
     $(TARGET_OUT_SHARED_LIBRARIES)/liblpdump_interface-cpp.so
+
+# --- dmctl: the device-mapper itself, from the recovery shell. (2026-10-27)
+# Format Data on a half-decrypted /data -- metadata layer mapped as dm-N, the FBE user
+# NOT unlocked -- died in make_f2fs with "Error: In use by the system!": the dm device
+# held the raw partition, and the recovery had no tool to list or remove it (no dmctl,
+# no dmsetup). Patch 0009 fixes Format Data itself; dmctl is for every other case
+# (`dmctl list devices`, `dmctl delete userdata`). Built from THIS tree's
+# system/core/fs_mgr/tools (static libfs_mgr; libbase + liblog already in the ramdisk).
+# TARGET_RECOVERY_DEVICE_MODULES makes it build; only the relink list puts it in the
+# ramdisk (the lptools lesson above: built is not shipped).
+TARGET_RECOVERY_DEVICE_MODULES += dmctl
+TW_RECOVERY_ADDITIONAL_RELINK_BINARY_FILES += $(TARGET_OUT_EXECUTABLES)/dmctl
+
+# --- mkfs.erofs / dump.erofs / fsck.erofs: PREBUILTS in recovery/root/system/bin. (2026-10-27)
+# This tree's external/erofs-utils is an Android 12L snapshot whose mkfs.erofs is
+# cc_binary_host only (no device variant, no dump/fsck). The binaries are the RECOVERY
+# variants of AOSP erofs-utils, built 2026-08-18 by our own clean crDroid tree
+# (out/target/product/S666LN/recovery/root/system/bin -- AOSP source, no device-tree
+# content; not a pre-clean-tree "shipped" build). Measured before shipping: NEEDED is
+# libc, libm, libdl, libc++ only; version nodes LIBC + LIBC_N; and all 178 / 47 / 57
+# undefined symbols are DEFINED by this ramdisk's own lib64 -- 0 missing. sha256 in
+# PREBUILTS-erofs.txt (repo root, not the ramdisk).
 TW_HAS_MTP := true
 # [!] TW_MTP_DEVICE deliberately NOT set. It would define USB_MTP_DEVICE, the
 # fallback path in mtp_MtpServer.cpp, and /dev/mtp_usb is the KERNEL f_mtp
