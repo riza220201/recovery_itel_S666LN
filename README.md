@@ -43,7 +43,7 @@ tools/package-pbrp.sh <recovery.cpio.lz4> <out.zip>
 `ALLOW_MISSING_DEPENDENCIES=true` is **mandatory** — the minimal manifest drops
 826 of 1061 projects and the survivors still reference them.
 
-### 🔴 SEVEN patches are NOT in the build tree — re-apply after every `repo sync`
+### 🔴 EIGHT patches are NOT in the build tree — re-apply after every `repo sync`
 
 ```
 patches/0001-default-timezone-WIB.patch           bootable/recovery/data.cpp
@@ -55,7 +55,35 @@ patches/0006-reboot-param-system.patch            gui/theme/common/portrait.xml
 patches/0007-partition-list-duplicates-and-names.patch
                                                   bootable/recovery/partition.cpp,
                                                   bootable/recovery/partitionmanager.cpp
+patches/0008-pbrp-raw-image-rom-detection.patch   bootable/recovery/twrpinstall/twinstall.cpp,
+                                                  gui/theme/common/languages/en.xml
 ```
+
+**0008 makes PBRP stop calling a port ROM a "Patch or Fix Package".** Every bucket
+in `Prepare_Update_Binary()` tests for the 2016-era block-OTA payload
+(`system.new.dat`, `vendor.new.dat`) or a MIUI marker, so a raw-image installer —
+ours, and droidian's — reaches the catch-all and is announced as the opposite of
+what it is about to do. 0008 adds one positive arm ahead of that catch-all: a zip
+carrying `super.img` / `boot.img` / `vendor_boot.img` is a *Raw-Image ROM Package*.
+Matched on the **basename**, because layouts differ — ours stores `super.img` at
+the top level, droidian's stores `images/super.img`, and `FindEntry()` is an
+exact-name lookup that would see neither of the other's.
+
+🔴 **It is a MESSAGE and nothing else, deliberately.** The arm sets no
+`DataManager` value, which is exactly what the catch-all did for these zips.
+Verified before it was written: `pb_install_*` are `gui_msg` **string names** (21
+hits = `twinstall.cpp` + 20 translations), `PB_CALL_DEACTIVATION` has **0 readers**
+(6 hits: one `#define`, one init, four writes), and `STD`/`NON_STD` are both
+`#define`d to `"0"` — the same DataManager key, a variable literally named `"0"`
+(`variables.h:196-197`). The one flag in that block that *does* have readers is
+`PB_MIUI_ZIP_TMP` (`twinstall.cpp:119, 304, 589`, gating the OTA-survival backup),
+and we have never set it. CONTROL: `tw_auto_reflashtwrp` has a real `GetValue` at
+`twinstall.cpp:567` and theme bindings at `portrait.xml:745, 4184`.
+
+⚠ **It does NOT change dispatch, and cannot.** `TWinstall_zip()` picks the branch
+at line 525 from the zip's structure — `update-binary` vs `payload_properties.txt`
+— *before* `Prepare_Update_Binary()` classifies anything. Our package and an
+AnyKernel3 kernel zip therefore take the same path and always will.
 
 **0006 is why "Reboot System" after an install lands in system.** The reboot
 happens on `tw_reboot_param`, not `tw_action_param`, and the shipped theme's

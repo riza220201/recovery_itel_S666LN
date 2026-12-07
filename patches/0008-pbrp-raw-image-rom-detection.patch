@@ -1,0 +1,72 @@
+diff --git a/twrpinstall/twinstall.cpp b/twrpinstall/twinstall.cpp
+index 449821c..8eae5dd 100755
+--- a/twrpinstall/twinstall.cpp
++++ b/twrpinstall/twinstall.cpp
+@@ -139,6 +139,41 @@ if (DataManager::GetIntValue(PB_MIUI_ZIP_TMP) != 0 || DataManager::GetIntValue(P
+ 	 }
+ }
+ 
++// True when the zip carries a raw partition image ANYWHERE inside it -- the shape
++// a modern port-ROM installer uses (super / boot / vendor_boot written straight to
++// the block device), which none of the buckets in Prepare_Update_Binary() below
++// were written for: every one of them tests for the 2016-era block-OTA payload
++// (system.new.dat / vendor.new.dat) or a MIUI marker, so a raw-image ROM reaches
++// the catch-all and is announced as "Patch or Fix" -- the opposite of what it is
++// about to do.
++//
++// Matched on the BASENAME, because packages disagree about layout: this device's
++// ROM packages store "super.img" at the top level while its droidian build stores
++// "images/super.img", and FindEntry() is an exact-name lookup that would see
++// neither of the other's. One pass over the central directory, already in memory,
++// suffix-filtered so non-image entries never reach the comparison.
++static bool Zip_Has_Raw_Partition_Image(ZipArchiveHandle Zip) {
++	static const char* const raw_names[] = { "super.img", "boot.img", "vendor_boot.img" };
++	void* cookie;
++	if (StartIteration(Zip, &cookie, "", ".img") != 0)
++		return false;
++	ZipEntry64 entry;
++	std::string_view name;
++	bool found = false;
++	while (!found && Next(cookie, &entry, &name) == 0) {
++		size_t slash = name.rfind('/');
++		std::string_view base = (slash == std::string_view::npos) ? name : name.substr(slash + 1);
++		for (size_t i = 0; i < sizeof(raw_names) / sizeof(raw_names[0]); i++) {
++			if (base == raw_names[i]) {
++				found = true;
++				break;
++			}
++		}
++	}
++	EndIteration(cookie);
++	return found;
++}
++
+ static int Prepare_Update_Binary(ZipArchiveHandle Zip) {
+ 	string pre_something = "pre-";
+ 	string miui_update = "_update";
+@@ -236,6 +271,14 @@ static int Prepare_Update_Binary(ZipArchiveHandle Zip) {
+ 				DataManager::SetValue(STD, "1");
+ 				gui_msg("pb_install_standard_detected=- Detected standard Package");
+ 			}
++			// MESSAGE ONLY. This arm deliberately sets no DataManager value -- exactly
++			// what the catch-all does for these zips (update_data[3] is non-zero when
++			// there is no vendor.new.dat) -- so dispatch, PB_MIUI_ZIP_TMP and the OTA
++			// survival machinery all behave precisely as before. The branch itself was
++			// already chosen in TWinstall_zip() before this function ran.
++			else if (Zip_Has_Raw_Partition_Image(Zip)) {
++				gui_msg("pb_install_rom_detected=- Detected Raw-Image ROM Package");
++			}
+ 			else {
+ 				if (!update_data[3]) {
+ 						DataManager::SetValue(PB_CALL_DEACTIVATION, 1);
+diff --git a/gui/theme/common/languages/en.xml b/gui/theme/common/languages/en.xml
+--- a/gui/theme/common/languages/en.xml
++++ b/gui/theme/common/languages/en.xml
+@@ -871,6 +871,7 @@
+                 <string name="pb_install_miui_oreo_detected">- Detected Treble MIUI Update Package</string>
+ 		<string name="pb_install_miui_10_detected">- Detected MIUI 10 Non-Treble Update Package</string>
+ 		<string name="pb_install_patch_detected">- Detected Either a Patch or Fix Package</string>
++		<string name="pb_install_rom_detected">- Detected Raw-Image ROM Package</string>
+ 		<string name="pb_disable_boot_chk">Disable boot check</string>
+ 		<string name="pb_include_system_survival_chk">Include system in OTA survival</string>
+ 		<string name="pb_verify_incremental_ota_signature_chk">Incremental OTA signature verification</string>
